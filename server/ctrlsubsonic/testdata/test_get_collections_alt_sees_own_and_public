@@ -18,7 +18,8 @@
           "duration": 100,
           "created": "2020-05-01T12:00:00Z",
           "changed": "2020-05-01T12:00:00Z",
-          "coverArt": "co-2"
+          "coverArt": "co-2",
+          "coverArtToken": "60143385fc66"
         },
         {
           "id": "co-1",
@@ -31,7 +32,8 @@
           "duration": 500,
           "created": "2020-05-01T12:00:00Z",
           "changed": "2020-05-01T12:00:00Z",
-          "coverArt": "co-1"
+          "coverArt": "co-1",
+          "coverArtToken": "c69dfceb12d0"
         }
       ]
     }

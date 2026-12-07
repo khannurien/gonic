@@ -6,6 +6,8 @@
 package collection
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -79,6 +81,45 @@ func AlbumIDs(dbc *db.DB, collectionID int) ([]int, error) {
 		ids = append(ids, *entry.AlbumID)
 	}
 	return ids, nil
+}
+
+// CoverToken changes whenever the collection's mosaic would: when its albums or their order
+// change, or when one of them gets a different cover. clients append it to the getCoverArt
+// url, because the mosaic keeps its id while getCoverArt's max-age lets a browser serve the
+// old one for a fortnight. it's empty for an empty collection, which has no cover.
+//
+// every member counts, not just the ones that make it into the mosaic: a change further
+// down only costs one redundant fetch, and following the mosaic's own selection would mean
+// decoding the covers.
+func CoverToken(dbc *db.DB, albumIDs []int) (string, error) {
+	if len(albumIDs) == 0 {
+		return "", nil
+	}
+	var albums []db.Album
+	err := dbc.
+		Select("id, cover, cover_override_hash, embedded_cover_track_id").
+		Where("id IN (?)", albumIDs).
+		Find(&albums).Error
+	if err != nil {
+		return "", fmt.Errorf("find collection album covers: %w", err)
+	}
+	byID := make(map[int]*db.Album, len(albums))
+	for i := range albums {
+		byID[albums[i].ID] = &albums[i]
+	}
+	h := sha256.New()
+	for _, id := range albumIDs {
+		album, ok := byID[id]
+		if !ok {
+			continue
+		}
+		var embedded int
+		if album.EmbeddedCoverTrackID != nil {
+			embedded = *album.EmbeddedCoverTrackID
+		}
+		fmt.Fprintf(h, "%d\x00%s\x00%s\x00%d\n", album.ID, album.Cover, album.CoverOverrideHash, embedded)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12], nil
 }
 
 // Stats returns the collection's derived track count and total duration. both are derived

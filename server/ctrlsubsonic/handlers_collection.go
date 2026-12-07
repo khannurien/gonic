@@ -242,6 +242,10 @@ func (c *Controller) collectionRender(coll *db.Collection, withAlbums bool) (*sp
 	}
 	if len(albumIDs) > 0 {
 		ret.CoverID = coll.SID()
+		ret.CoverArtToken, err = collection.CoverToken(c.dbc, albumIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !withAlbums {
 		return ret, nil

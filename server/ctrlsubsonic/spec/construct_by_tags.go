@@ -151,6 +151,8 @@ func NewTrackByTags(client string, t *TrackRow, album *db.Album) *TrackChild {
 		ret.CoverID = t.SID()
 	} else {
 		ret.CoverID = album.CoverSID()
+		// otherwise the player keeps showing the old cover after the album's is replaced
+		ret.CoverArtToken = CoverArtToken(album)
 	}
 
 	if t.TrackStar != nil {

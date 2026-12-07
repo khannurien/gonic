@@ -286,6 +286,9 @@ type TrackChild struct {
 	MediaType   string      `xml:"mediaType,attr"             json:"mediaType"`
 	Year        int         `xml:"year,attr,omitempty"        json:"year,omitempty"`
 
+	// CoverArtToken is the album's, when CoverID is the album's cover. see Album.CoverArtToken
+	CoverArtToken string `xml:"coverArtToken,attr,omitempty" json:"coverArtToken,omitempty"`
+
 	MusicBrainzID string   `xml:"musicBrainzId,attr"        json:"musicBrainzId"`
 	ISRC          []string `xml:"isrc,attr"                 json:"isrc"`
 
@@ -760,6 +763,8 @@ type Collection struct {
 	Created    time.Time  `xml:"created,attr"            json:"created"`
 	Changed    time.Time  `xml:"changed,attr"            json:"changed"`
 	CoverID    *specid.ID `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
+	// CoverArtToken changes whenever the mosaic behind CoverID does, see collection.CoverToken
+	CoverArtToken string `xml:"coverArtToken,attr,omitempty" json:"coverArtToken,omitempty"`
 
 	List []*Album `xml:"album,omitempty" json:"album,omitempty"`
 	// Tracks is the expansion, returned by getCollection so a client can play the whole
