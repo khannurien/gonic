@@ -353,6 +353,24 @@ func TestArtistMusicBrainzID(t *testing.T) {
 		assert.Equal(t, mbidA, after.MusicBrainzID)
 	})
 
+	t.Run("untagged prefers a row with an mbid over an older blank row", func(t *testing.T) {
+		t.Parallel()
+		m := mockfs.New(t)
+
+		setArtist(m, "a/album/track.flac", "Foo", mbidB)
+		setArtist(m, "b/album/track.flac", "Foo", mbidA)
+		m.ScanAndClean()
+
+		require.NoError(t, m.DB().Model(db.Artist{}).Where("music_brainz_id=?", mbidB).Update("music_brainz_id", "").Error)
+		setArtist(m, "a/album/track.flac", "Foo", "1234567")
+		m.ScanAndClean()
+
+		var foos []*db.Artist
+		require.NoError(t, m.DB().Where("name=?", "Foo").Find(&foos).Error)
+		require.Len(t, foos, 1)
+		assert.Equal(t, mbidA, foos[0].MusicBrainzID)
+	})
+
 	t.Run("within-track propagation disambiguates same-name credits", func(t *testing.T) {
 		t.Parallel()
 		m := mockfs.New(t)
@@ -922,17 +940,24 @@ func TestTagErrors(t *testing.T) {
 	assert.True(t, ok)
 
 	assert.ErrorAs(t, err, &errs)
-	assert.Equal(t, 2, len(errs.Unwrap()))                   // we have 2 dir errors
-	assert.Equal(t, m.NumTracks()-(3*2), st.SeenTracks())    // we saw all tracks bar 2 album contents
-	assert.Equal(t, m.NumTracks()-(3*2), st.SeenTracksNew()) // we have all tracks bar 2 album contents
+	assert.ErrorIs(t, err, scanner.ErrReadingTags)
+	assert.Equal(t, 2, len(errs.Unwrap()))               // we have 2 track errors
+	assert.Equal(t, m.NumTracks()-2, st.SeenTracks())    // we saw all tracks bar the 2 broken ones
+	assert.Equal(t, m.NumTracks()-2, st.SeenTracksNew()) // we have all tracks bar the 2 broken ones
+
+	// album metadata falls back to the first readable track
+	var album db.Album
+	require.NoError(t, m.DB().Where("left_path=? AND right_path=?", "artist-1/", "album-0").Find(&album).Error)
+	assert.Equal(t, "album-0", album.TagTitle)
+	assert.Equal(t, "artist-1", album.TagAlbumArtist)
 
 	st, err = m.ScanAndCleanErr()
 	errs, ok = err.(interface{ Unwrap() []error })
 	assert.True(t, ok)
 
-	assert.Equal(t, 2, len(errs.Unwrap()))                // we have 2 dir errors
-	assert.Equal(t, m.NumTracks()-(3*2), st.SeenTracks()) // we saw all tracks bar 2 album contents
-	assert.Equal(t, 0, st.SeenTracksNew())                // we have no new tracks
+	assert.Equal(t, 2, len(errs.Unwrap()))            // we have 2 track errors
+	assert.Equal(t, m.NumTracks()-2, st.SeenTracks()) // we saw all tracks bar the 2 broken ones
+	assert.Equal(t, 0, st.SeenTracksNew())            // we have no new tracks
 }
 
 // https://github.com/sentriz/gonic/issues/185#issuecomment-1050092128
@@ -980,14 +1005,17 @@ func TestIncrementalScanNoChangeNoUpdatedAt(t *testing.T) {
 	m.AddItems()
 
 	m.ScanAndClean()
-	var albumA db.Album
-	assert.NoError(t, m.DB().Joins("JOIN album_credits ON album_credits.album_id=albums.id AND album_credits.role='albumartist'").Order("updated_at DESC").Find(&albumA).Error)
+	var albumsA []db.Album
+	require.NoError(t, m.DB().Order("id").Find(&albumsA).Error)
 
 	m.ScanAndClean()
-	var albumB db.Album
-	assert.NoError(t, m.DB().Joins("JOIN album_credits ON album_credits.album_id=albums.id AND album_credits.role='albumartist'").Order("updated_at DESC").Find(&albumB).Error)
+	var albumsB []db.Album
+	require.NoError(t, m.DB().Order("id").Find(&albumsB).Error)
 
-	assert.Equal(t, albumB.UpdatedAt, albumA.UpdatedAt)
+	require.Len(t, albumsB, len(albumsA))
+	for i, album := range albumsA {
+		assert.Equal(t, album.UpdatedAt, albumsB[i].UpdatedAt, "album %d", album.ID)
+	}
 }
 
 // https://github.com/sentriz/gonic/issues/230

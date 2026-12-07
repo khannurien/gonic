@@ -396,19 +396,17 @@ type Playlists struct {
 }
 
 type Playlist struct {
-	ID        specid.ID `xml:"id,attr"         json:"id"`
-	Name      string    `xml:"name,attr"       json:"name"`
-	Comment   string    `xml:"comment,attr"    json:"comment"`
-	Owner     string    `xml:"owner,attr"      json:"owner"`
-	SongCount int       `xml:"songCount,attr"  json:"songCount"`
-	Created   time.Time `xml:"created,attr"    json:"created"`
-	Changed   time.Time `xml:"changed,attr"    json:"changed"`
-	Duration  int       `xml:"duration,attr"   json:"duration"`
-	Public    bool      `xml:"public,attr"     json:"public,omitempty"`
-	// CoverID is only set for mirrored collections. m3u playlists have always been served
-	// without one, and adding it for them is a separate change
-	CoverID *specid.ID    `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
-	List    []*TrackChild `xml:"entry,omitempty"         json:"entry,omitempty"`
+	ID        specid.ID     `xml:"id,attr"         json:"id"`
+	Name      string        `xml:"name,attr"       json:"name"`
+	Comment   string        `xml:"comment,attr"    json:"comment"`
+	Owner     string        `xml:"owner,attr"      json:"owner"`
+	SongCount int           `xml:"songCount,attr"  json:"songCount"`
+	CoverID   *specid.ID    `xml:"coverArt,attr"   json:"coverArt,omitempty"`
+	Created   time.Time     `xml:"created,attr"    json:"created"`
+	Changed   time.Time     `xml:"changed,attr"    json:"changed"`
+	Duration  int           `xml:"duration,attr"   json:"duration"`
+	Public    bool          `xml:"public,attr"     json:"public,omitempty"`
+	List      []*TrackChild `xml:"entry,omitempty" json:"entry,omitempty"`
 }
 
 type ArtistInfo struct {

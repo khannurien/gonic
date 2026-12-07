@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"expvar"
 	"flag"
@@ -20,12 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	// avatar encode/decode
-	_ "image/gif"
-	_ "image/png"
-
 	"github.com/google/shlex"
-	"github.com/gorilla/securecookie"
 	"github.com/sentriz/gormstore"
 	"golang.org/x/sync/errgroup"
 
@@ -302,7 +298,7 @@ func main() {
 		log.Panicf("error getting session key: %v\n", err)
 	}
 	if sessKey == "" {
-		sessKey = string(securecookie.GenerateRandomKey(32))
+		sessKey = rand.Text()
 		if err := dbc.SetSetting("session_key", sessKey); err != nil {
 			log.Panicf("error setting session key: %v\n", err)
 		}

@@ -438,6 +438,7 @@ func newFixture(tb testing.TB) *fixture {
 			},
 		},
 	))
+	require.NoError(tb, os.WriteFile(filepath.Join(playlistDir, "1", "shared.jpg"), nil, 0o600))
 
 	// collections with stable timestamps, so getCollections and the getPlaylists mirror
 	// read deterministic content. mutation tests create their own.
