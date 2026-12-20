@@ -79,6 +79,39 @@ password can then be changed from the web interface
 | `GONIC_TRANSCODE_EJECT_INTERVAL`    | `-transcode-eject-interval`    | **optional** interval (in minutes) to eject transcode cache (0 = never)                                                                                                                                                                                                           |
 | `GONIC_EXPVAR`                      | `-expvar`                      | **optional** enable the /debug/vars endpoint (exposes useful debugging attributes as well as database stats)                                                                                                                                                                      |
 
+## private MCP URL
+
+Gonic can serve MCP over stateless Streamable HTTP on its existing listener.
+It is disabled unless `GONIC_MCP_TOKEN` is set. Generate a secret once with
+`openssl rand -hex 32` and save the 64 hexadecimal characters in your deployment's
+secret store. For example, for an existing gonic account named `vincent`:
+
+```sh
+export GONIC_MCP_TOKEN='<paste the generated secret here>'
+export GONIC_MCP_USER=vincent
+export GONIC_MCP_READ_ONLY=true
+```
+
+Restart gonic and add `https://music.example.com/mcp/<secret>` to a remote MCP
+client, substituting your host and the exact secret. Include your proxy prefix
+before `/mcp` if applicable. No additional authentication header is needed.
+Cloud clients must be able to reach that address.
+
+- **Treat the entire URL as a password.** Use HTTPS and exclude `/mcp/` from
+  reverse proxy, tracing and analytics logs. Gonic skips its HTTP logger for
+  this route. When proxying to `127.0.0.1`, use the upstream loopback address
+  as the `Host` header for this route; the MCP SDK checks it.
+- The token is environment-only. Change it and restart to revoke the old URL,
+  or unset it and restart to disable MCP. An invalid token format or missing
+  account prevents startup. `GONIC_MCP_USER` also accepts `-mcp-user`.
+- Read-only is the default. Clients can search, browse albums, sample tracks,
+  inspect artists, tracks, genres, playlists and collections, and see the
+  account's favorites and recently reported playback. Lists default to 20
+  items per category; use `offset` and `limit` (maximum 100) to page through results.
+- `GONIC_MCP_READ_ONLY=false` (or `-mcp-read-only=false`) also allows anyone
+  with the URL to star or unstar items, create private playlists and append
+  tracks to owned playlists. Playlist writes accept 1–100 track IDs per call.
+
 ## multi valued tags (v0.16+)
 
 gonic can support potentially multi valued tags like `genres`, `artists`, and `albumartists`. in both cases gonic will individual entries in its database for each.
