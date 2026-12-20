@@ -40,8 +40,7 @@ func (c *Controller) ServeMCPCreate(r *http.Request) *Response {
 		return &Response{code: 500, err: "could not create MCP connection"}
 	}
 	return &Response{template: "mcp.tmpl", data: &templateData{
-		MCPURL:   handlerutil.BaseURL(r) + c.resolveProxyPath("/mcp"),
-		MCPToken: token,
+		MCPURL: handlerutil.BaseURL(r) + c.resolveProxyPath("/mcp/"+token),
 	}}
 }
 

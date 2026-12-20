@@ -83,18 +83,18 @@ password can then be changed from the web interface
 
 Gonic can serve MCP over stateless Streamable HTTP on its existing listener.
 Sign in to your account, open **MCP agents → manage connections**, name the agent
-and select **generate token**. Copy the server URL and one-time token into
-your client's Streamable HTTP settings. Use bearer authentication (or set
-`Authorization: Bearer <token>`). Use HTTPS and keep the token private.
+and select **generate URL**. Paste the full private URL (`https://music.example.com/mcp/<token>`)
+into your client's Streamable HTTP settings. No additional headers are needed.
+The URL is shown only once and stays valid until revoked.
 
 Each token acts as the user who created it, subject to the MCP tool limits
 below. Only a hash is stored. The connections page lists your issued tokens
 and last use (updated at most once a minute), not live sessions. Revoke a
 token there to block subsequent requests immediately. No restart is required.
-Clients using the old secret URL must switch to `/mcp` and a new bearer token.
 
-- Forward the `Authorization` header through your proxy and keep it out of
-  logs. When proxying to `127.0.0.1`, use the upstream loopback address
+- **Treat the entire URL as a password.** Use HTTPS and exclude `/mcp/` from
+  reverse proxy, tracing and analytics logs. Gonic skips access logging for
+  this route. When proxying to `127.0.0.1`, use the upstream loopback address
   as the `Host` header for this route; the MCP SDK checks it.
 - Read-only is the default. Clients can search, browse albums, sample tracks,
   inspect artists, tracks, genres, playlists and collections, and see the

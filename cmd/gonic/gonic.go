@@ -350,9 +350,9 @@ func main() {
 
 	mux := http.NewServeMux()
 	ctrlAdmin.MCPWrites = !*confMCPReadOnly
-	mux.Handle("/mcp", ctrlmcp.New(dbc, ctrlSubsonic, *confMCPReadOnly))
-	// Never redirect or log requests from clients still using a secret in the path.
-	mux.Handle("/mcp/", http.NotFoundHandler())
+	// Private MCP URLs contain credentials. Keep them outside the access logger.
+	mux.Handle("/mcp", http.NotFoundHandler())
+	mux.Handle("/mcp/", ctrlmcp.New(dbc, ctrlSubsonic, *confMCPReadOnly))
 	mux.Handle("/admin/", http.StripPrefix("/admin", chain(ctrlAdmin)))
 	mux.Handle("/rest/", http.StripPrefix("/rest", chain(trim(ctrlSubsonic))))
 	mux.Handle("/ping", chain(handlerutil.Message("ok")))

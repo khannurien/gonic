@@ -42,14 +42,15 @@ func TestMCPConnections(t *testing.T) {
 	cookie = login.Result().Cookies()[0]
 	require.Equal(t, 403, request("POST", "/mcp/create", "name=agent", "https://other.example").Code)
 	require.Equal(t, 303, request("POST", "/mcp/create", "name=+", "").Code)
-	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "no agent tokens yet")
+	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "no connections yet")
 
 	page := request("POST", "/mcp/create", "name=desk", "")
 	require.Equal(t, 200, page.Code, page.Body.String())
 	require.Equal(t, "no-store", page.Header().Get("Cache-Control"))
-	require.Contains(t, page.Body.String(), "https://example.com/music/mcp")
 	token := regexp.MustCompile(`[0-9a-f]{64}`).FindString(page.Body.String())
 	require.NotEmpty(t, token)
+	require.Contains(t, page.Body.String(), `value="https://example.com/music/mcp/`+token+`"`)
+	require.Equal(t, 1, strings.Count(page.Body.String(), token))
 	conn, err := d.LookupMCPConnection(token)
 	require.NoError(t, err)
 	require.Len(t, conn.TokenHash, 32)
@@ -67,10 +68,10 @@ func TestMCPConnections(t *testing.T) {
 	cookie = nil
 	require.NoError(t, d.Create(&db.User{Name: "other", Password: "password", IsAdmin: true}).Error)
 	cookie = request("POST", "/login_do", "username=other&password=password", "").Result().Cookies()[0]
-	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "no agent tokens yet")
+	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "no connections yet")
 	require.Equal(t, 404, request("POST", "/mcp/revoke", "id="+strconv.Itoa(conn.ID), "").Code)
 	cookie = listenerCookie
 	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "desk")
 	require.Equal(t, 303, request("POST", "/mcp/revoke", "id="+strconv.Itoa(conn.ID), "").Code)
-	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "no agent tokens yet")
+	require.Contains(t, request("GET", "/mcp", "", "").Body.String(), "no connections yet")
 }

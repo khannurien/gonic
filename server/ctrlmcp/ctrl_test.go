@@ -38,13 +38,10 @@ func connect(t *testing.T, d *db.DB, h http.Handler, name string) (*mcp.ClientSe
 	require.NoError(t, err)
 	token, err := d.CreateMCPConnection(user.ID, "agent")
 	require.NoError(t, err)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("Authorization", "Bearer "+token)
-		h.ServeHTTP(w, r)
-	}))
+	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp/" + token}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { session.Close() })
 	return session, token
@@ -59,27 +56,27 @@ func call(t *testing.T, s *mcp.ClientSession, name string, args result) map[stri
 	return r.StructuredContent.(map[string]any)
 }
 
-func TestBearerConnection(t *testing.T) {
+func TestPrivateURL(t *testing.T) {
 	d, sub := fixture(t)
 	h := New(d, sub, false)
 	s, token := connect(t, d, h, "vincent")
-	check := func(path, auth string, status int) {
+	checkNotFound := func(path string) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, path, nil)
-		r.Header.Set("Authorization", auth)
 		h.ServeHTTP(w, r)
-		require.Equal(t, status, w.Code)
+		require.Equal(t, http.StatusNotFound, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Equal(t, "no-referrer", w.Header().Get("Referrer-Policy"))
 		require.NotContains(t, w.Body.String(), token)
 		require.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
 	}
-	check("/mcp", "", 401)
-	check("/mcp", "Bearer "+testToken, 401)
-	check("/mcp/"+token, "", 404)
+	checkNotFound("/mcp")
+	checkNotFound("/mcp/" + testToken)
+	checkNotFound("/mcp/" + token + "/extra")
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r := httptest.NewRequest(http.MethodPost, "/mcp/"+token, nil)
 	r.Header.Set("Origin", "https://other.example")
-	r.Header.Set("Authorization", "Bearer "+token)
 	h.ServeHTTP(w, r)
 	require.Equal(t, 403, w.Code)
 
@@ -92,11 +89,11 @@ func TestBearerConnection(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, conn.LastUsedAt)
 	require.NoError(t, d.Delete(conn).Error)
-	check("/mcp", "Bearer "+token, 401)
+	checkNotFound("/mcp/" + token)
 	playlist = call(t, second, "create_playlist", result{"name": "other playlist", "trackIds": []string{"tr-1"}})
 	require.Equal(t, "other", playlist["owner"])
 	require.NoError(t, d.Delete(&other).Error)
-	check("/mcp", "Bearer "+secondToken, 401)
+	checkNotFound("/mcp/" + secondToken)
 }
 
 func TestReadOnly(t *testing.T) {

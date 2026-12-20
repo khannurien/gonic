@@ -34,30 +34,29 @@ func New(dbc *db.DB, sub *ctrlsubsonic.Controller, readOnly bool) http.Handler {
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 128 << 10})
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.URL.Path != "/mcp" {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		token, ok := strings.CutPrefix(r.URL.Path, "/mcp/")
+		if !ok || len(token) != 64 {
 			http.NotFound(w, r)
 			return
 		}
-		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		var user *db.User
-		if strings.EqualFold(scheme, "Bearer") && len(token) == 64 {
-			var err error
-			user, err = dbc.AuthenticateMCP(token)
-			if err != nil {
-				http.Error(w, "authentication unavailable", http.StatusInternalServerError)
-				return
-			}
-		}
-		if user == nil {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		user, err := dbc.AuthenticateMCP(token)
+		if err != nil {
+			http.Error(w, "authentication unavailable", http.StatusInternalServerError)
 			return
 		}
-		// Keep identity request-scoped even when multiple agents share the server.
+		if user == nil {
+			http.NotFound(w, r)
+			return
+		}
+		// Pass the authenticated identity to the SDK without the private URL.
 		ctx := context.WithValue(r.Context(), ctrlsubsonic.CtxUser, user)
-		r.Header.Del("Authorization")
+		req := r.Clone(ctx)
+		req.URL = &url.URL{Path: "/mcp"}
+		req.RequestURI = "/mcp"
+		req.Header.Del("Authorization")
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
-		transport.ServeHTTP(w, r.WithContext(ctx))
+		transport.ServeHTTP(w, req)
 	}))
 }
 

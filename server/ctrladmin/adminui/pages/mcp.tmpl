@@ -5,37 +5,30 @@
 {{ component "block" (props .
     "Icon" "key"
     "Name" "connect your agent"
-    "Desc" "save the token now. it is shown only once. treat it like a password and use HTTPS."
+    "Desc" "copy this private URL now. it is shown only once. treat it like a password and use HTTPS."
 ) }}
     <div class="text-left">
-        <label for="mcp-url">server URL (Streamable HTTP)</label>
+        <label for="mcp-url">private MCP URL (Streamable HTTP)</label>
         <div class="grid grid-cols-[1fr_auto] gap-2">
             <input type="text" id="mcp-url" readonly value="{{ .MCPURL }}">
             <input type="button" data-copy="mcp-url" value="copy URL">
         </div>
     </div>
-    <div class="text-left">
-        <label for="mcp-token">bearer token</label>
-        <div class="grid grid-cols-[1fr_auto] gap-2">
-            <input type="text" id="mcp-token" readonly value="{{ .MCPToken }}">
-            <input type="button" data-copy="mcp-token" value="copy token">
-        </div>
-    </div>
-    <p class="text-left">if your agent uses custom headers, set <code>Authorization: Bearer &lt;token&gt;</code> with the token above.</p>
+    <p class="text-left">paste the full URL into your agent’s remote MCP server settings. no additional authentication is needed.</p>
     {{ component "link" (props . "To" (path "/admin/mcp")) }}back to connections{{ end }}
 {{ end }}
 {{ else }}
 {{ component "block" (props .
     "Icon" "key"
     "Name" "connect an MCP agent"
-    "Desc" "generate a separate token for each agent so you can revoke its access independently."
+    "Desc" "generate a private URL for each agent so you can revoke its access independently."
 ) }}
     <p class="text-left">agents can browse your library as <strong>{{ .User.Name }}</strong>.
         {{ if .MCPWrites }}they can also change favorites, create private playlists and add tracks to your playlists.{{ else }}access is read-only.{{ end }}
     </p>
     <form class="grid grid-cols-[1fr_auto] gap-2 items-center" action="{{ path "/admin/mcp/create" }}" method="post">
         <input class="text-left" type="text" name="name" aria-label="agent name" placeholder="agent name" required maxlength="64">
-        <input type="submit" value="generate token" style="width: 10rem">
+        <input type="submit" value="generate URL" style="width: 9rem">
     </form>
 {{ end }}
 {{ component "block" (props . "Icon" "list" "Name" "MCP connections") }}
@@ -49,7 +42,7 @@
             <input type="submit" value="revoke" aria-label="revoke {{ .Name }}">
         </form>
     {{ else }}
-        <p class="text-gray-500">no agent tokens yet</p>
+        <p class="text-gray-500">no connections yet</p>
     {{ end }}
 {{ end }}
 {{ end }}

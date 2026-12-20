@@ -315,7 +315,6 @@ type templateData struct {
 
 	MCPConnections []db.MCPConnection
 	MCPURL         string
-	MCPToken       string
 	MCPWrites      bool
 }
 
