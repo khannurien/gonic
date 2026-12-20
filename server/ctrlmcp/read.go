@@ -131,7 +131,7 @@ func (l *library) registerReads(s *mcp.Server) {
 			return nil, err
 		}
 		for _, entry := range r.NowPlaying.List {
-			if entry.PlayerID == l.userID {
+			if entry.PlayerID == currentUser(ctx).ID {
 				return result{"track": track(&entry.TrackChild), "minutesAgo": entry.MinutesAgo}, nil
 			}
 		}
@@ -215,7 +215,7 @@ func (l *library) details(s *mcp.Server, name, desc string, handler func(*http.R
 		case r.Playlist != nil:
 			tracks := summaries(window(r.Playlist.List, in.page), track)
 			// Subsonic renders shared M3Us with the owner's listening data.
-			if r.Playlist.Owner != l.username {
+			if r.Playlist.Owner != currentUser(ctx).Name {
 				for _, item := range tracks {
 					delete(item, "plays")
 					delete(item, "starred")

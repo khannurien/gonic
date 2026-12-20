@@ -48,6 +48,7 @@ type Controller struct {
 	podcasts         *podcast.Podcasts
 	lastfmClient     *lastfm.Client
 	resolveProxyPath ProxyPathResolver
+	MCPWrites        bool
 }
 
 type ProxyPathResolver func(in string) string
@@ -104,6 +105,11 @@ func New(dbc *db.DB, sessDB *gormstore.Store, scanner *scanner.Scanner, podcasts
 	c.Handle("POST /delete_transcode_pref_do", userChain(resp(c.ServeDeleteTranscodePrefDo)))
 	c.Handle("POST /create_transcode_format_pref_do", userChain(resp(c.ServeCreateTranscodeFormatPrefDo)))
 	c.Handle("POST /delete_transcode_format_pref_do", userChain(resp(c.ServeDeleteTranscodeFormatPrefDo)))
+
+	mcpChain := handlerutil.Chain(mcpHeaders, http.NewCrossOriginProtection().Handler, userChain)
+	c.Handle("GET /mcp", mcpChain(resp(c.ServeMCP)))
+	c.Handle("POST /mcp/create", mcpChain(resp(c.ServeMCPCreate)))
+	c.Handle("POST /mcp/revoke", mcpChain(resp(c.ServeMCPRevoke)))
 
 	// admin routes (if session is valid, and is admin)
 	c.Handle("GET /create_user", adminChain(resp(c.ServeCreateUser)))
@@ -306,6 +312,11 @@ type templateData struct {
 
 	// avatar
 	Avatar []byte
+
+	MCPConnections []db.MCPConnection
+	MCPURL         string
+	MCPToken       string
+	MCPWrites      bool
 }
 
 func funcMap() template.FuncMap {

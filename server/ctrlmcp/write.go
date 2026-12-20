@@ -101,7 +101,7 @@ func (l *library) appendTracks(ctx context.Context, in appendInput) (result, err
 	if err != nil {
 		return nil, err
 	}
-	if r.Playlist.Owner != l.username {
+	if r.Playlist.Owner != currentUser(ctx).Name {
 		return nil, errors.New("only owned playlists can be changed")
 	}
 	v["songIdToAdd"] = in.TrackIDs

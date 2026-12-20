@@ -3,7 +3,6 @@ package ctrlmcp
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,44 +32,22 @@ func fixture(t *testing.T) (*db.DB, *ctrlsubsonic.Controller) {
 	return d, sub
 }
 
-func TestPrivateURL(t *testing.T) {
-	d, sub := fixture(t)
-	for _, cfg := range [][2]string{{"short", "vincent"}, {testToken, ""}, {testToken, "missing"}} {
-		_, err := New(d, sub, cfg[0], cfg[1], true)
-		require.Error(t, err)
-	}
-	for _, tc := range []struct {
-		token, path, origin string
-		status              int
-	}{
-		{"", testToken, "", 404},
-		{testToken, strings.Repeat("a", 64), "", 404},
-		{testToken, testToken + "/extra", "", 404},
-		{testToken, testToken, "https://other.example", 403},
-	} {
-		h, err := New(d, sub, tc.token, "vincent", true)
-		require.NoError(t, err)
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/mcp/"+tc.path, nil)
-		r.Header.Set("Origin", tc.origin)
-		h.ServeHTTP(w, r)
-		require.Equal(t, tc.status, w.Code)
-		require.NotContains(t, w.Body.String(), testToken)
-		require.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
-	}
-}
-
-func connect(t *testing.T, d *db.DB, sub *ctrlsubsonic.Controller, readOnly bool) *mcp.ClientSession {
+func connect(t *testing.T, d *db.DB, h http.Handler, name string) (*mcp.ClientSession, string) {
 	t.Helper()
-	h, err := New(d, sub, testToken, "vincent", readOnly)
+	user, err := d.GetUserByName(name)
 	require.NoError(t, err)
-	server := httptest.NewServer(h)
+	token, err := d.CreateMCPConnection(user.ID, "agent")
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+token)
+		h.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp/" + testToken}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp"}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { session.Close() })
-	return session
+	return session, token
 }
 
 func call(t *testing.T, s *mcp.ClientSession, name string, args result) map[string]any {
@@ -82,9 +59,49 @@ func call(t *testing.T, s *mcp.ClientSession, name string, args result) map[stri
 	return r.StructuredContent.(map[string]any)
 }
 
+func TestBearerConnection(t *testing.T) {
+	d, sub := fixture(t)
+	h := New(d, sub, false)
+	s, token := connect(t, d, h, "vincent")
+	check := func(path, auth string, status int) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, path, nil)
+		r.Header.Set("Authorization", auth)
+		h.ServeHTTP(w, r)
+		require.Equal(t, status, w.Code)
+		require.NotContains(t, w.Body.String(), token)
+		require.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+	check("/mcp", "", 401)
+	check("/mcp", "Bearer "+testToken, 401)
+	check("/mcp/"+token, "", 404)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Header.Set("Origin", "https://other.example")
+	r.Header.Set("Authorization", "Bearer "+token)
+	h.ServeHTTP(w, r)
+	require.Equal(t, 403, w.Code)
+
+	other := db.User{Name: "other", Password: "password"}
+	require.NoError(t, d.Create(&other).Error)
+	second, secondToken := connect(t, d, h, other.Name)
+	playlist := call(t, s, "create_playlist", result{"name": "agent playlist", "trackIds": []string{"tr-1"}})
+	require.Equal(t, "vincent", playlist["owner"])
+	conn, err := d.LookupMCPConnection(token)
+	require.NoError(t, err)
+	require.NotNil(t, conn.LastUsedAt)
+	require.NoError(t, d.Delete(conn).Error)
+	check("/mcp", "Bearer "+token, 401)
+	playlist = call(t, second, "create_playlist", result{"name": "other playlist", "trackIds": []string{"tr-1"}})
+	require.Equal(t, "other", playlist["owner"])
+	require.NoError(t, d.Delete(&other).Error)
+	check("/mcp", "Bearer "+secondToken, 401)
+}
+
 func TestReadOnly(t *testing.T) {
 	d, sub := fixture(t)
-	s := connect(t, d, sub, true)
+	s, _ := connect(t, d, New(d, sub, true), "vincent")
 	tools, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, tools.Tools, 12)
@@ -108,14 +125,12 @@ func TestReadOnly(t *testing.T) {
 		call(t, s, tool, result{})
 	}
 	require.NoError(t, d.Model(&db.User{}).Where("name = ?", "vincent").Update("name", "renamed").Error)
-	r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_genres", Arguments: result{}})
-	require.NoError(t, err)
-	require.True(t, r.IsError)
+	call(t, s, "get_genres", result{})
 }
 
 func TestWrites(t *testing.T) {
 	d, sub := fixture(t)
-	s := connect(t, d, sub, false)
+	s, _ := connect(t, d, New(d, sub, false), "vincent")
 	for _, starred := range []bool{true, false} {
 		call(t, s, "set_favorite", result{"id": "tr-1", "starred": starred})
 		tr := call(t, s, "get_track", result{"id": "tr-1"})

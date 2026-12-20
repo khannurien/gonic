@@ -89,7 +89,6 @@ func main() {
 
 	confProxyPrefix := flag.String("proxy-prefix", "", "url path prefix to use if behind proxy. eg '/gonic' (optional)")
 	confHTTPLog := flag.Bool("http-log", true, "http request logging (optional)")
-	confMCPUser := flag.String("mcp-user", "", "existing gonic user for the private MCP URL")
 	confMCPReadOnly := flag.Bool("mcp-read-only", true, "limit MCP to read-only tools")
 
 	confShowVersion := flag.Bool("version", false, "show gonic version")
@@ -350,12 +349,10 @@ func main() {
 	trim := handlerutil.TrimPathSuffix(".view") // /x.view and /x should match the same
 
 	mux := http.NewServeMux()
-	// Keep the secret out of the startup flag dump and the HTTP access log.
-	mcpHandler, err := ctrlmcp.New(dbc, ctrlSubsonic, os.Getenv("GONIC_MCP_TOKEN"), *confMCPUser, *confMCPReadOnly)
-	if err != nil {
-		log.Fatalf("configuring MCP: %v", err)
-	}
-	mux.Handle("/mcp/", mcpHandler)
+	ctrlAdmin.MCPWrites = !*confMCPReadOnly
+	mux.Handle("/mcp", ctrlmcp.New(dbc, ctrlSubsonic, *confMCPReadOnly))
+	// Never redirect or log requests from clients still using a secret in the path.
+	mux.Handle("/mcp/", http.NotFoundHandler())
 	mux.Handle("/admin/", http.StripPrefix("/admin", chain(ctrlAdmin)))
 	mux.Handle("/rest/", http.StripPrefix("/rest", chain(trim(ctrlSubsonic))))
 	mux.Handle("/ping", chain(handlerutil.Message("ok")))

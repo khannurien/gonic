@@ -79,37 +79,29 @@ password can then be changed from the web interface
 | `GONIC_TRANSCODE_EJECT_INTERVAL`    | `-transcode-eject-interval`    | **optional** interval (in minutes) to eject transcode cache (0 = never)                                                                                                                                                                                                           |
 | `GONIC_EXPVAR`                      | `-expvar`                      | **optional** enable the /debug/vars endpoint (exposes useful debugging attributes as well as database stats)                                                                                                                                                                      |
 
-## private MCP URL
+## MCP agents
 
 Gonic can serve MCP over stateless Streamable HTTP on its existing listener.
-It is disabled unless `GONIC_MCP_TOKEN` is set. Generate a secret once with
-`openssl rand -hex 32` and save the 64 hexadecimal characters in your deployment's
-secret store. For example, for an existing gonic account named `vincent`:
+Sign in to your account, open **MCP agents → manage connections**, name the agent
+and select **generate token**. Copy the server URL and one-time token into
+your client's Streamable HTTP settings. Use bearer authentication (or set
+`Authorization: Bearer <token>`). Use HTTPS and keep the token private.
 
-```sh
-export GONIC_MCP_TOKEN='<paste the generated secret here>'
-export GONIC_MCP_USER=vincent
-export GONIC_MCP_READ_ONLY=true
-```
+Each token acts as the user who created it, subject to the MCP tool limits
+below. Only a hash is stored. The connections page lists your issued tokens
+and last use (updated at most once a minute), not live sessions. Revoke a
+token there to block subsequent requests immediately. No restart is required.
+Clients using the old secret URL must switch to `/mcp` and a new bearer token.
 
-Restart gonic and add `https://music.example.com/mcp/<secret>` to a remote MCP
-client, substituting your host and the exact secret. Include your proxy prefix
-before `/mcp` if applicable. No additional authentication header is needed.
-Cloud clients must be able to reach that address.
-
-- **Treat the entire URL as a password.** Use HTTPS and exclude `/mcp/` from
-  reverse proxy, tracing and analytics logs. Gonic skips its HTTP logger for
-  this route. When proxying to `127.0.0.1`, use the upstream loopback address
+- Forward the `Authorization` header through your proxy and keep it out of
+  logs. When proxying to `127.0.0.1`, use the upstream loopback address
   as the `Host` header for this route; the MCP SDK checks it.
-- The token is environment-only. Change it and restart to revoke the old URL,
-  or unset it and restart to disable MCP. An invalid token format or missing
-  account prevents startup. `GONIC_MCP_USER` also accepts `-mcp-user`.
 - Read-only is the default. Clients can search, browse albums, sample tracks,
   inspect artists, tracks, genres, playlists and collections, and see the
   account's favorites and recently reported playback. Lists default to 20
   items per category; use `offset` and `limit` (maximum 100) to page through results.
 - `GONIC_MCP_READ_ONLY=false` (or `-mcp-read-only=false`) also allows anyone
-  with the URL to star or unstar items, create private playlists and append
+  with a valid token to star or unstar items, create private playlists and append
   tracks to owned playlists. Playlist writes accept 1–100 track IDs per call.
 
 ## multi valued tags (v0.16+)

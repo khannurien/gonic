@@ -111,6 +111,7 @@ func (db *DB) Migrate(ctx MigrationContext) error {
 		construct(ctx, "202610081200", migrateClearNegativeAudioProperties),
 		construct(ctx, "202610221200", migrateAddAudioProperties),
 		construct(ctx, "202612051200", migrateClearInvalidMusicBrainzIDs),
+		construct(ctx, "202612201200", migrateMCPConnections),
 	}
 
 	return gormigrate.
@@ -1119,6 +1120,10 @@ func migrateAddAlbumCoverOverrides(tx *gorm.DB, _ MigrationContext) error {
 		CREATE UNIQUE INDEX IF NOT EXISTS uix_album_cover_overrides_album_id
 			ON album_cover_overrides (album_id) WHERE album_id IS NOT NULL;
 	`).Error
+}
+
+func migrateMCPConnections(tx *gorm.DB, _ MigrationContext) error {
+	return tx.AutoMigrate(MCPConnection{}).Error
 }
 
 func migrateAddCollections(tx *gorm.DB, _ MigrationContext) error {

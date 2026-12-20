@@ -3,12 +3,11 @@ package ctrlmcp
 
 import (
 	"context"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,29 +21,10 @@ import (
 
 type library struct {
 	*ctrlsubsonic.Controller
-	dbc      *db.DB
-	userID   int
-	username string
 }
 
-func New(dbc *db.DB, sub *ctrlsubsonic.Controller, token, username string, readOnly bool) (http.Handler, error) {
-	if token == "" {
-		return http.NotFoundHandler(), nil
-	}
-	if _, err := hex.DecodeString(token); err != nil || len(token) != 64 {
-		return nil, errors.New("GONIC_MCP_TOKEN must be 64 hexadecimal characters")
-	}
-	if username == "" {
-		return nil, errors.New("GONIC_MCP_USER is required")
-	}
-	user, err := dbc.GetUserByName(username)
-	if err != nil {
-		return nil, fmt.Errorf("lookup MCP user: %w", err)
-	}
-	if user == nil {
-		return nil, errors.New("GONIC_MCP_USER must name an existing user")
-	}
-	lib := &library{sub, dbc, user.ID, user.Name}
+func New(dbc *db.DB, sub *ctrlsubsonic.Controller, readOnly bool) http.Handler {
+	lib := &library{sub}
 	s := mcp.NewServer(&mcp.Implementation{Name: gonic.Name, Version: gonic.Version}, nil)
 	lib.registerReads(s)
 	if !readOnly {
@@ -52,19 +32,38 @@ func New(dbc *db.DB, sub *ctrlsubsonic.Controller, token, username string, readO
 	}
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 128 << 10})
-	protected := http.NewCrossOriginProtection().Handler(transport)
-	path := []byte("/mcp/" + token)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		if subtle.ConstantTimeCompare([]byte(r.URL.Path), path) != 1 {
+		if r.URL.Path != "/mcp" {
 			http.NotFound(w, r)
 			return
 		}
-		// Large libraries can exceed gonic's normal five-second write deadline.
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		var user *db.User
+		if strings.EqualFold(scheme, "Bearer") && len(token) == 64 {
+			var err error
+			user, err = dbc.AuthenticateMCP(token)
+			if err != nil {
+				http.Error(w, "authentication unavailable", http.StatusInternalServerError)
+				return
+			}
+		}
+		if user == nil {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		// Keep identity request-scoped even when multiple agents share the server.
+		ctx := context.WithValue(r.Context(), ctrlsubsonic.CtxUser, user)
+		r.Header.Del("Authorization")
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
-		protected.ServeHTTP(w, r)
-	}), nil
+		transport.ServeHTTP(w, r.WithContext(ctx))
+	}))
+}
+
+func currentUser(ctx context.Context) *db.User {
+	user, _ := ctx.Value(ctrlsubsonic.CtxUser).(*db.User)
+	return user
 }
 
 type result map[string]any
@@ -82,15 +81,13 @@ func add[In any](s *mcp.Server, name, description string, readOnly bool, fn func
 // Invoke only explicitly registered handlers. Never forward the MCP URL,
 // request headers, or client-supplied authentication parameters to Subsonic.
 func (l *library) call(ctx context.Context, handler func(*http.Request) *spec.Response, values url.Values) (*spec.Response, error) {
-	user, err := l.dbc.GetUserByID(l.userID)
-	if err != nil || user == nil || user.Name != l.username {
+	if currentUser(ctx) == nil {
 		return nil, errors.New("MCP user unavailable")
 	}
 	if values == nil {
 		values = url.Values{}
 	}
 	values.Set("c", "gonic-mcp")
-	ctx = context.WithValue(ctx, ctrlsubsonic.CtxUser, user)
 	ctx = context.WithValue(ctx, ctrlsubsonic.CtxParams, params.Params(values))
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	if err != nil {

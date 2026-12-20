@@ -49,6 +49,14 @@
 {{ end }}
 
 {{ component "block" (props .
+    "Icon" "key"
+    "Name" "MCP agents"
+    "Desc" "connect an agent to your music library with a private token"
+) }}
+    {{ component "link" (props . "To" (path "/admin/mcp")) }}manage connections{{ end }}
+{{ end }}
+
+{{ component "block" (props .
     "Icon" "folder-tree"
     "Name" "recent folders"
 ) }}
