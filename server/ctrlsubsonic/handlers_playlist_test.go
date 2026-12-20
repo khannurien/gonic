@@ -2,6 +2,7 @@ package ctrlsubsonic
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"net/url"
 	"os"
@@ -40,6 +41,36 @@ func TestGetPlaylists(t *testing.T) {
 	f.run(t, f.contr.ServeGetPlaylists, f.alt,
 		query{url.Values{}, "alt_sees_public", false},
 	)
+}
+
+func TestGetPlaylistsXMLCoverArt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	path := filepath.Join("1", "plain.m3u")
+	if err := f.contr.playlistStore.Write(path, &playlistp.Playlist{Name: "plain"}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := f.query(t, f.contr.ServeGetPlaylists, f.admin, url.Values{"f": {"xml"}})
+	var response struct {
+		Playlists []struct {
+			ID       string  `xml:"id,attr"`
+			CoverArt *string `xml:"coverArt,attr"`
+		} `xml:"playlists>playlist"`
+	}
+	if err := xml.Unmarshal([]byte(body), &response); err != nil {
+		t.Fatal(err)
+	}
+	covers := make(map[string]*string)
+	for _, pl := range response.Playlists {
+		covers[pl.ID] = pl.CoverArt
+	}
+	if cover, ok := covers[playlistIDEncode(path).String()]; !ok || cover != nil {
+		t.Fatalf("expected plain playlist without coverArt: %s", body)
+	}
+	if cover := covers[f.sharedPlaylistID()]; cover == nil || *cover != f.sharedPlaylistID() {
+		t.Fatalf("expected shared playlist with coverArt: %s", body)
+	}
 }
 
 func TestGetPlaylist(t *testing.T) {
