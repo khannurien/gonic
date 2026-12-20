@@ -3,6 +3,7 @@ package ctrlsubsonic
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
@@ -69,10 +70,22 @@ func (c *Controller) ServeGetCoverArt(w http.ResponseWriter, r *http.Request) *s
 		}
 	}
 
-	sourcePath, openCover, err := coverFor(c.dbc, c.artistInfoCache, c.playlistStore, c.coverStore, c.tagReader, user.ID, id)
-	if errors.Is(err, errCoverForbidden) {
-		return spec.NewError(50, "not allowed to read cover %q: %v", id, err)
+	cacheID := id.String()
+	var pl *playlist.Playlist
+	if id.Type == specid.Playlist {
+		pl, err = c.playlistStore.Read(playlistIDDecode(id))
+		if err != nil {
+			return spec.NewError(70, "playlist with id %s not found", id)
+		}
+		if pl.UserID != user.ID && !pl.IsPublic {
+			return spec.NewError(50, "you aren't allowed to read that user's playlist")
+		}
+		if pl.CoverPath == "" {
+			// Keep mosaics separate from sidecars and refresh on external M3U edits too.
+			cacheID = fmt.Sprintf("%s%x", playlistMosaicPrefix, sha256.Sum256([]byte(strings.Join(pl.Items, "\x00"))))
+		}
 	}
+	sourcePath, openCover, err := c.coverFor(id, pl)
 	if err != nil {
 		return spec.NewError(70, "couldn't find cover %q: %v", id, err)
 	}
@@ -92,13 +105,16 @@ func (c *Controller) ServeGetCoverArt(w http.ResponseWriter, r *http.Request) *s
 	c.coverCache.RLock()
 	defer c.coverCache.RUnlock()
 
-	cachePath, err := fileutil.SafeJoin(c.coverCache.Path(), fmt.Sprintf("%s-%d%s", id, size, coverCacheExt))
+	cachePath, err := fileutil.SafeJoin(c.coverCache.Path(), fmt.Sprintf("%s-%d%s", cacheID, size, coverCacheExt))
 	if err != nil {
 		return spec.NewError(0, "bad cover id %q: %v", id, err)
 	}
 
 	serve := func(p string) {
 		w.Header().Set("Cache-Control", "public, max-age=1209600")
+		if id.Type == specid.Playlist {
+			w.Header().Set("Cache-Control", "private, no-cache")
+		}
 		http.ServeFile(w, r, p) //nolint:gosec // p is contained to the cover cache dir via fileutil.SafeJoin
 	}
 
@@ -123,7 +139,7 @@ func (c *Controller) ServeGetCoverArt(w http.ResponseWriter, r *http.Request) *s
 	minSize := min(size, max(img.Bounds().Dx(), img.Bounds().Dy()))
 
 	if minSize != size {
-		cachePath, err = fileutil.SafeJoin(c.coverCache.Path(), fmt.Sprintf("%s-%d%s", id, minSize, coverCacheExt))
+		cachePath, err = fileutil.SafeJoin(c.coverCache.Path(), fmt.Sprintf("%s-%d%s", cacheID, minSize, coverCacheExt))
 		if err != nil {
 			return spec.NewError(0, "bad cover id %q: %v", id, err)
 		}
@@ -162,32 +178,36 @@ func isCachedCoverFresh(cachePath string, sourceChanged time.Time) bool {
 }
 
 var (
-	errCoverNotFound  = errors.New("could not find a cover with that id")
-	errCoverEmpty     = errors.New("no cover found")
-	errCoverForbidden = errors.New("forbidden")
+	errCoverNotFound = errors.New("could not find a cover with that id")
+	errCoverEmpty    = errors.New("no cover found")
 )
 
 // TODO: can we use specidpaths.Locate here?
-func coverFor(dbc *db.DB, artistInfoCache *artistinfocache.ArtistInfoCache, playlistStore *playlist.Store, coverStore *covers.Store, tagReader tags.Reader, userID int, id specid.ID) (string, func() (io.ReadCloser, error), error) {
+func (c *Controller) coverFor(id specid.ID, pl *playlist.Playlist) (string, func() (io.ReadCloser, error), error) {
 	var path string
 	var err error
 	switch id.Type {
 	case specid.Artist:
-		return "", func() (io.ReadCloser, error) { return coverForArtist(artistInfoCache, id.Value) }, nil
+		return "", func() (io.ReadCloser, error) { return coverForArtist(c.artistInfoCache, id.Value) }, nil
 	case specid.Track:
-		path, err = coverPathForTrack(dbc, id.Value)
-		return path, func() (io.ReadCloser, error) { return coverForTrack(tagReader, path) }, err
+		path, err = coverPathForTrack(c.dbc, id.Value)
+		return path, func() (io.ReadCloser, error) { return coverForTrack(c.tagReader, path) }, err
 	case specid.Album:
-		path, err = coverPathForAlbum(dbc, coverStore, id.Value)
+		path, err = coverPathForAlbum(c.dbc, c.coverStore, id.Value)
 	case specid.Podcast:
-		path, err = coverPathForPodcast(dbc, id.Value)
+		path, err = coverPathForPodcast(c.dbc, id.Value)
 	case specid.PodcastEpisode:
-		path, err = coverPathForPodcastEpisode(dbc, id.Value)
+		path, err = coverPathForPodcastEpisode(c.dbc, id.Value)
 	case specid.Playlist:
-		path, err = coverPathForPlaylist(playlistStore, userID, id)
+		if pl.CoverPath == "" {
+			return "", func() (io.ReadCloser, error) {
+				return coverForAlbums(c.dbc, c.coverStore, c.tagReader, c.playlistCoverAlbums(pl.Items))
+			}, nil
+		}
+		path = pl.CoverPath
 	case specid.Collection:
 		// a mosaic has no single source file, so freshness relies on the explicit purges
-		return "", func() (io.ReadCloser, error) { return coverForCollection(dbc, coverStore, tagReader, id.Value) }, nil
+		return "", func() (io.ReadCloser, error) { return coverForCollection(c.dbc, c.coverStore, c.tagReader, id.Value) }, nil
 	default:
 		return "", nil, errCoverNotFound
 	}
@@ -283,20 +303,6 @@ func coverForTrack(tagReader tags.Reader, absPath string) (io.ReadCloser, error)
 	}
 
 	return io.NopCloser(bytes.NewReader(cover)), nil
-}
-
-func coverPathForPlaylist(playlistStore *playlist.Store, userID int, id specid.ID) (string, error) {
-	pl, err := playlistStore.Read(playlistIDDecode(id))
-	if err != nil {
-		return "", fmt.Errorf("read playlist: %w", err)
-	}
-	if pl.UserID != userID && !pl.IsPublic {
-		return "", fmt.Errorf("%w: playlist belongs to another user", errCoverForbidden)
-	}
-	if pl.CoverPath == "" {
-		return "", errCoverEmpty
-	}
-	return pl.CoverPath, nil
 }
 
 func (c *Controller) ServeStream(w http.ResponseWriter, r *http.Request) *spec.Response {
@@ -538,7 +544,17 @@ func (zeroReader) Read(p []byte) (int, error) {
 // old image written back on top of it afterwards. waiting for in flight reads to finish
 // means anything they wrote is removed here.
 func purgeCachedCovers(coverCache *cache.DirCache, ids ...specid.ID) error {
-	if coverCache == nil || len(ids) == 0 {
+	prefixes := make([]string, 0, len(ids))
+	for _, id := range ids {
+		prefixes = append(prefixes, id.String()+"-")
+	}
+	return purgeCoverPrefixes(coverCache, prefixes...)
+}
+
+const playlistMosaicPrefix = "playlist-mosaic-"
+
+func purgeCoverPrefixes(coverCache *cache.DirCache, prefixes ...string) error {
+	if coverCache == nil || len(prefixes) == 0 {
 		return nil
 	}
 	coverCache.Lock()
@@ -552,10 +568,6 @@ func purgeCachedCovers(coverCache *cache.DirCache, ids ...specid.ID) error {
 		return fmt.Errorf("read cover cache dir: %w", err)
 	}
 	// prefix match rather than filepath.Glob: pl- ids are base64url and would need escaping
-	prefixes := make([]string, 0, len(ids))
-	for _, id := range ids {
-		prefixes = append(prefixes, id.String()+"-")
-	}
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -579,16 +591,7 @@ func purgeCachedCovers(coverCache *cache.DirCache, ids ...specid.ID) error {
 	return nil
 }
 
-// PurgeCollectionCovers drops every cached collection mosaic. a scan can change a member
-// album's art with no mutation endpoint involved, so the composed images have to go.
-func PurgeCollectionCovers(dbc *db.DB, coverCache *cache.DirCache) error {
-	var ids []int
-	if err := dbc.Model(db.Collection{}).Pluck("id", &ids).Error; err != nil {
-		return fmt.Errorf("find collections: %w", err)
-	}
-	sids := make([]specid.ID, 0, len(ids))
-	for _, id := range ids {
-		sids = append(sids, specid.ID{Type: specid.Collection, Value: id})
-	}
-	return purgeCachedCovers(coverCache, sids...)
+// PurgeMosaics drops composed covers after a library scan.
+func PurgeMosaics(coverCache *cache.DirCache) error {
+	return purgeCoverPrefixes(coverCache, playlistMosaicPrefix, string(specid.Collection)+"-")
 }

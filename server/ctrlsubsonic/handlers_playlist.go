@@ -343,6 +343,11 @@ func playlistRender(c *Controller, params paramsp.Params, playlist *playlistp.Pl
 	}
 	if playlist.CoverPath != "" {
 		resp.CoverID = &playlistID
+	} else {
+		for range c.playlistCoverAlbums(playlist.Items) {
+			resp.CoverID = &playlistID
+			break
+		}
 	}
 	if !withItems {
 		return resp, nil

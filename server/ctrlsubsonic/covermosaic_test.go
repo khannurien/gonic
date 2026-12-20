@@ -6,14 +6,18 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.senan.xyz/gonic/cache"
 	"go.senan.xyz/gonic/collection"
 	"go.senan.xyz/gonic/db"
+	"go.senan.xyz/gonic/playlist"
 )
 
 // setAlbumCovers gives each album a real, decodable cover in the covers store
@@ -25,6 +29,54 @@ func setAlbumCovers(t *testing.T, f *fixture, albums ...*db.Album) {
 		require.NoError(t, err)
 		require.NoError(t, f.contr.setAlbumCoverOverride(album, cover, "upload", "test.png", f.admin))
 	}
+}
+
+func TestPlaylistMosaic(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.contr
+	c.coverCache = cache.New(t.TempDir(), 10)
+	path := filepath.Join("1", "mix.m3u")
+	id := playlistIDEncode(path).String()
+	aa := filepath.Join(f.m.TmpDir(), "m-0", "artist-a", "album-aa", "track-0.flac")
+	ab := filepath.Join(f.m.TmpDir(), "m-0", "artist-a", "album-ab", "d1-track-0.flac")
+	write := func(items ...string) {
+		t.Helper()
+		require.NoError(t, c.playlistStore.Write(path, &playlist.Playlist{Name: "mix", Items: items}))
+	}
+	get := func() image.Image {
+		t.Helper()
+		w, r := makeHTTPMock(url.Values{"id": {id}, "size": {"100"}}, f.admin)
+		require.Nil(t, c.ServeGetCoverArt(w, r))
+		img, _, err := image.Decode(w.Body)
+		require.NoError(t, err)
+		return img
+	}
+	write(aa)
+	w, r := makeHTTPMock(url.Values{"id": {id}}, f.admin)
+	require.EqualValues(t, 70, c.ServeGetCoverArt(w, r).Error.Code)
+	require.NotContains(t, f.query(t, c.ServeGetPlaylist, f.admin, url.Values{"id": {id}}), `"coverArt"`)
+
+	setAlbumCovers(t, f, &f.albumAA, &f.albumAB)
+	write(aa+".missing", aa, aa, ab)
+	require.Contains(t, f.query(t, c.ServeGetPlaylists, f.admin, url.Values{}), `"coverArt":"`+id+`"`)
+	img := get()
+	require.Greater(t, color.RGBAModel.Convert(img.At(25, 25)).(color.RGBA).R, uint8(240))
+	require.Greater(t, color.RGBAModel.Convert(img.At(75, 25)).(color.RGBA).G, uint8(240))
+	w, r = makeHTTPMock(url.Values{"id": {id}, "size": {"100"}}, f.alt)
+	require.EqualValues(t, 50, c.ServeGetCoverArt(w, r).Error.Code)
+
+	// Both M3U edits and changes to a member album must invalidate a warm cache.
+	write(ab)
+	require.Greater(t, color.RGBAModel.Convert(get().At(25, 25)).(color.RGBA).G, uint8(240))
+	setAlbumCovers(t, f, &f.albumAB)
+	require.Greater(t, color.RGBAModel.Convert(get().At(25, 25)).(color.RGBA).R, uint8(240))
+
+	sidecar := filepath.Join(c.playlistStore.BasePath(), "1", "mix.png")
+	blue, err := io.ReadAll(newPNGReader(t, 100, 100, color.RGBA{B: 255, A: 255}))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(sidecar, blue, 0o600))
+	require.Greater(t, color.RGBAModel.Convert(get().At(25, 25)).(color.RGBA).B, uint8(240))
 }
 
 func TestCollectionMosaic(t *testing.T) {

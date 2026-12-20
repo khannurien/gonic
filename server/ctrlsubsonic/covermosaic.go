@@ -6,14 +6,17 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/disintegration/imaging"
 
 	"go.senan.xyz/gonic/collection"
 	"go.senan.xyz/gonic/covers"
 	"go.senan.xyz/gonic/db"
+	"go.senan.xyz/gonic/server/ctrlsubsonic/specidpaths"
 	"go.senan.xyz/gonic/tags"
 )
 
@@ -39,8 +42,31 @@ func coverForCollection(dbc *db.DB, coverStore *covers.Store, tagReader tags.Rea
 		return nil, fmt.Errorf("find collection albums: %w", err)
 	}
 
+	return coverForAlbums(dbc, coverStore, tagReader, slices.Values(albumIDs))
+}
+
+// Stop looking up tracks once the caller has enough covers. Listing playlists
+// only needs the first candidate and never opens any image files.
+func (c *Controller) playlistCoverAlbums(items []string) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		roots := MusicPaths(c.musicPaths)
+		seen := make(map[int]bool)
+		for _, path := range items {
+			id, err := specidpaths.CoverAlbumID(c.dbc, roots, path)
+			if err != nil || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if !yield(id) {
+				return
+			}
+		}
+	}
+}
+
+func coverForAlbums(dbc *db.DB, coverStore *covers.Store, tagReader tags.Reader, albumIDs iter.Seq[int]) (io.ReadCloser, error) {
 	images := make([]image.Image, 0, mosaicMaxTiles)
-	for _, albumID := range albumIDs {
+	for albumID := range albumIDs {
 		img, err := albumCoverImage(dbc, coverStore, tagReader, albumID)
 		if err != nil {
 			continue // an album with no art, or art we can't decode, just doesn't count

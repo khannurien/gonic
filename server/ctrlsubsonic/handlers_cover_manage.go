@@ -353,7 +353,8 @@ func (c *Controller) dropUnreferencedCover(hash, ext, keep string) {
 }
 
 func (c *Controller) purgeAlbumCovers(album *db.Album) error {
-	ids := []specid.ID{{Type: specid.Album, Value: album.ID}}
+	// M3U membership isn't indexed, so invalidate all generated playlist covers.
+	prefixes := []string{album.SID().String() + "-", playlistMosaicPrefix}
 	// a collection's mosaic is built from its albums' art, so it goes stale too
 	var collectionIDs []int
 	if err := c.dbc.Model(db.CollectionAlbum{}).Where("album_id=?", album.ID).
@@ -361,9 +362,10 @@ func (c *Controller) purgeAlbumCovers(album *db.Album) error {
 		return fmt.Errorf("find collections containing album: %w", err)
 	}
 	for _, id := range collectionIDs {
-		ids = append(ids, specid.ID{Type: specid.Collection, Value: id})
+		sid := specid.ID{Type: specid.Collection, Value: id}
+		prefixes = append(prefixes, sid.String()+"-")
 	}
-	return purgeCachedCovers(c.coverCache, ids...)
+	return purgeCoverPrefixes(c.coverCache, prefixes...)
 }
 
 func (c *Controller) newCoverArtSpec(album *db.Album) *spec.CoverArt {

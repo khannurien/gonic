@@ -325,10 +325,10 @@ func main() {
 	coverCache := cache.New(cacheDirCovers, *confCoverCacheSize)
 
 	// a scan can change an album's folder cover with no endpoint involved, which leaves
-	// every collection mosaic built from it stale
+	// every collection or playlist mosaic built from it stale
 	scannr.OnComplete = func() {
-		if err := ctrlsubsonic.PurgeCollectionCovers(dbc, coverCache); err != nil {
-			log.Printf("error purging collection covers after scan: %v", err)
+		if err := ctrlsubsonic.PurgeMosaics(coverCache); err != nil {
+			log.Printf("error purging cover mosaics after scan: %v", err)
 		}
 	}
 	ctrlSubsonic, err := ctrlsubsonic.New(dbc, scannr, *confScanNonAdmin, musicPaths, *confPodcastPath, cacheDirAudio, coverCache, jukebx, playlistStore, coverStore, coverSearcher, scrobblers, podcast, transcoder, lastfmClient, artistInfoCache, albumInfoCache, tagReader, resolveProxyPath)

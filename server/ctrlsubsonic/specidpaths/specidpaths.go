@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jinzhu/gorm"
+
 	"go.senan.xyz/gonic/db"
 	"go.senan.xyz/gonic/fileutil"
 	"go.senan.xyz/gonic/server/ctrlsubsonic/specid"
@@ -93,6 +95,28 @@ func Lookup(dbc *db.DB, musicPaths []string, podcastsPath string, path string) (
 		return &specid.ID{Type: specid.InternetRadioStation, Value: id}, nil
 	}
 
+	q := trackByPath(dbc, musicPaths, path)
+	var id int
+	if q == nil || q.Select("tracks.id").Row().Scan(&id) != nil {
+		return nil, ErrNotFound
+	}
+	return &specid.ID{Type: specid.Track, Value: id}, nil
+}
+
+// CoverAlbumID resolves only library tracks whose album has a known source of art.
+func CoverAlbumID(dbc *db.DB, musicPaths []string, path string) (int, error) {
+	q := trackByPath(dbc, musicPaths, path)
+	if q == nil {
+		return 0, ErrNotFound
+	}
+	var id int
+	err := q.Select("albums.id").
+		Where("albums.cover != '' OR albums.cover_override_hash != '' OR albums.embedded_cover_track_id IS NOT NULL").
+		Row().Scan(&id)
+	return id, err
+}
+
+func trackByPath(dbc *db.DB, musicPaths []string, path string) *gorm.DB {
 	var musicPath string
 	for _, mp := range musicPaths {
 		if fileutil.HasPrefix(path, mp) {
@@ -101,22 +125,15 @@ func Lookup(dbc *db.DB, musicPaths []string, podcastsPath string, path string) (
 		}
 	}
 	if musicPath == "" {
-		return nil, ErrNotFound
+		return nil
 	}
 
 	relPath, _ := filepath.Rel(musicPath, path)
 	relDir, filename := filepath.Split(relPath)
 	leftPath, rightPath := filepath.Split(filepath.Clean(relDir))
 
-	q := dbc.
-		Select("tracks.id").
+	return dbc.
 		Model(db.Track{}).
 		Where(`albums.root_dir=? AND albums.left_path=? AND albums.right_path=? AND tracks.filename=?`, musicPath, leftPath, rightPath, filename).
 		Joins(`JOIN albums ON tracks.album_id=albums.id`)
-
-	var id int
-	if err := q.Row().Scan(&id); err != nil {
-		return nil, ErrNotFound
-	}
-	return &specid.ID{Type: specid.Track, Value: id}, nil
 }
